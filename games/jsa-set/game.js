@@ -40,11 +40,38 @@
   }
   const access = load(ACCESS_KEY, { k: '', t: '', ok: '' });
   const saveAccess = () => store(ACCESS_KEY, access);
-  const expectedKey = () => access.k || pwHash(S.accessPassword, 'k');
-  const accessOk = () => access.ok === expectedKey();
   // 학생 기기: 주소로 받은 PIN 값이 있으면 그것으로, 교사 기기: 이 기기에 저장한 PIN으로 확인해요.
   // (교사 화면에서 설정을 저장한 기기는 그 PIN만, 학생용 주소로 들어온 기기는 주소에 실린 PIN만 맞아요.)
-  const pinOk = (v) => (!settings.saved && access.t ? pwHash(v, 't') === access.t : normPw(v) === normPw(settings.pin));
+  const pinOkLocal = (v) => (!settings.saved && access.t ? pwHash(v, 't') === access.t : normPw(v) === normPw(settings.pin));
+
+  // ---------- 서버 설정 (아카이브 사이트에 올라간 경우) ----------
+  // 사이트 서버(worker.js)가 있으면 접속 비밀번호와 교사 PIN을 서버에서 확인해요. 그래서 교사 화면에서 바꾸면
+  // 기본 주소·아카이브 카드로 들어오는 모든 학생에게 바로 적용돼요. 서버가 없는 곳(미리보기, 파일로 열기)에서는
+  // 위의 주소(k=, t=) 방식으로 돌아가요.
+  const API = '/api/jsa-set/';
+  let server = null; // { ver } 이면 서버 사용, null 이면 서버 없음
+  async function apiCall(action, body) {
+    const r = await fetch(API + action, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no api');
+    return r.json();
+  }
+  async function detectServer() {
+    if (!/^https?:$/.test(location.protocol)) return;
+    try {
+      const st = await Promise.race([apiCall('status'), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
+      if (st && st.ver) server = { ver: st.ver };
+    } catch (e) { /* 서버 없음 */ }
+  }
+  const expectedKey = () => (server ? 's:' + server.ver : access.k || pwHash(S.accessPassword, 'k'));
+  const accessOk = () => access.ok === expectedKey();
+  async function checkAccessPw(v) {
+    if (!server) return pwHash(v, 'k') === expectedKey();
+    try { const r = await apiCall('enter', { pw: v }); if (r.ok) server.ver = r.ver; return !!r.ok; } catch (e) { return false; }
+  }
+  async function pinOk(v) {
+    if (!server) return pinOkLocal(v);
+    try { return !!(await apiCall('pin', { pin: v })).ok; } catch (e) { return false; }
+  }
 
   function boxState(id) {
     game.boxes[id] = game.boxes[id] || { found: false, opened: false, lockWrong: 0, quizzes: {}, keyAt: null };
@@ -305,10 +332,15 @@
     const input = $('#apw');
     setTimeout(() => input.focus(), 50);
     let tries = 0;
-    $('.access-card').onsubmit = (e) => {
+    let busy = false;
+    $('.access-card').onsubmit = async (e) => {
       e.preventDefault();
+      if (busy) return;
       if (!normPw(input.value)) { $('#amsg').textContent = '비밀번호를 넣어 주세요.'; return; }
-      if (pwHash(input.value, 'k') === expectedKey()) { access.ok = expectedKey(); saveAccess(); render(); return; }
+      busy = true;
+      const ok = await checkAccessPw(input.value);
+      busy = false;
+      if (ok) { access.ok = expectedKey(); saveAccess(); render(); return; }
       tries++;
       input.value = '';
       $('#amsg').textContent = `비밀번호가 맞지 않아요. (${tries}번째)`;
@@ -1266,19 +1298,28 @@
     document.body.appendChild(wrap);
     $('#pin', wrap).focus();
     $('#pc', wrap).onclick = () => { wrap.remove(); if (onCancel) onCancel(); };
-    $('form', wrap).onsubmit = (e) => {
+    $('form', wrap).onsubmit = async (e) => {
       e.preventDefault();
-      if (pinOk($('#pin', wrap).value)) { wrap.remove(); onOk(); }
+      const v = $('#pin', wrap).value;
+      if (await pinOk(v)) { wrap.remove(); onOk(v); }
       else $('#pmsg', wrap).textContent = 'PIN이 맞지 않아요.';
     };
   }
 
   // ---------- 교사 화면 ----------
   let teacherOk = false;
+  let teacherPin = '';
   function teacherScreen() {
     if (!teacherOk) {
       app.innerHTML = '<div class="teacher"></div>';
-      pinPrompt('교사 화면을 열려면 교사 PIN을 넣어 주세요.', () => { teacherOk = true; teacherScreen(); }, () => { location.hash = '#play'; });
+      pinPrompt('교사 화면을 열려면 교사 PIN을 넣어 주세요.', async (pin) => {
+        teacherOk = true;
+        teacherPin = pin;
+        if (server) {
+          try { const r = await apiCall('teacher', { pin }); if (r.ok) { settings.access = r.access; settings.pin = pin; } } catch (e) { /* 그대로 */ }
+        }
+        teacherScreen();
+      }, () => { location.hash = '#play'; });
       return;
     }
     const answerText = (s) => {
@@ -1288,7 +1329,7 @@
       return `정답: ${s.bins.map((bn, bi) => `[${bn}] ${s.items.filter((it) => it.bin === bi).map((it) => plain(it.text)).join(', ')}`).join(' / ')}`;
     };
     const base = location.href.split('#')[0];
-    const link = () => `${base}#/?m=${settings.minutes}&r=${settings.robots}&s=${settings.speed}&x=${settings.leave ? 1 : 0}&k=${pwHash(settings.access, 'k')}&t=${pwHash(settings.pin, 't')}`;
+    const link = () => `${base}#/?m=${settings.minutes}&r=${settings.robots}&s=${settings.speed}&x=${settings.leave ? 1 : 0}${server ? '' : `&k=${pwHash(settings.access, 'k')}&t=${pwHash(settings.pin, 't')}`}`;
     app.innerHTML = `<div class="teacher"><div class="t-wrap">
       <div class="row between"><h1>교사 화면 · ${esc(S.title)}</h1><a class="btn ghost small" href="#play">학생 화면으로</a></div>
       <section class="t-sec"><h2>수업 설정</h2>
@@ -1302,8 +1343,10 @@
           <button class="btn" id="saveSet">저장</button><span class="muted" id="saved"></span>
         </div>
         <div class="pw-show">학생에게 알려 줄 접속 비밀번호 <b id="pwNow">${esc(settings.access)}</b></div>
-        <p class="tiny">설정은 이 기기에 저장돼요. 비밀번호나 PIN을 바꾸면 아래 주소와 QR도 바뀌니, <b>바꾼 뒤에는 새 주소(또는 QR)로</b> 학생들을 들여보내 주세요.
-          비밀번호 자체는 주소에 드러나지 않고, 학생은 화면에 비밀번호를 넣어야 들어올 수 있어요. 학생 이름이나 학번은 어디에도 저장하지 않아요.</p>
+        ${server ? `<p class="tiny"><b>접속 비밀번호와 교사 PIN은 사이트 서버에 저장돼요.</b> 바꾸고 저장하면 아카이브 카드·기본 주소·QR 어느 쪽으로 들어오든 모든 학생에게 바로 적용되고, 이미 들어와 있던 학생도 다음에 열 때 새 비밀번호를 넣어야 해요.
+          제한 시간·로봇·화면 벗어나기 설정은 이 기기에 저장되고, 아래 주소(또는 QR)로 학생 기기에 전달돼요. 학생 이름이나 학번은 어디에도 저장하지 않아요.</p>`
+        : `<p class="tiny">설정은 이 기기에 저장돼요. 비밀번호나 PIN을 바꾸면 아래 주소와 QR도 바뀌니, <b>바꾼 뒤에는 새 주소(또는 QR)로</b> 학생들을 들여보내 주세요.
+          비밀번호 자체는 주소에 드러나지 않고, 학생은 화면에 비밀번호를 넣어야 들어올 수 있어요. 학생 이름이나 학번은 어디에도 저장하지 않아요.</p>`}
         <div class="linkbox"><input id="link" readonly value="${esc(link())}"><button class="btn small" id="copy">주소 복사</button></div>
         <div id="qr" class="qr"></div>
       </section>
@@ -1327,7 +1370,17 @@
       if (window.QRCode) { try { new window.QRCode(box, { text: link(), width: 180, height: 180 }); } catch (e) { /* QR 생략 */ } }
     };
     drawQr();
-    $('#saveSet').onclick = () => {
+    $('#saveSet').onclick = async () => {
+      if (server) {
+        const newAccess = $('#apwSet').value.trim() || S.accessPassword;
+        const newPin = $('#pin').value.trim() || teacherPin;
+        let r = null;
+        try { r = await apiCall('save', { pin: teacherPin, access: newAccess, newPin }); } catch (e) { r = null; }
+        if (!r || !r.ok) { $('#saved').textContent = '저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.'; return; }
+        server.ver = r.ver;
+        teacherPin = newPin;
+        access.ok = expectedKey(); saveAccess(); // 이 기기는 다시 묻지 않게
+      }
       settings.minutes = clampNum($('#m').value, 5, 120, S.minutes);
       settings.robots = Number($('#r').value);
       settings.speed = Number($('#s').value);
@@ -1348,5 +1401,5 @@
     twoStep($('#wipe'), '한 번 더 누르면 지워요', () => { game = emptyGame(); save(); toast('기록을 지웠어요.'); });
   }
 
-  render();
+  detectServer().then(render);
 })();
