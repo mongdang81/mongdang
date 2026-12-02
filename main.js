@@ -77,7 +77,7 @@
     const words = q.toLowerCase().split(/\s+/);
     return list.filter((a) => {
       const cat = (CATEGORIES.find((c) => c.id === a.category) || {}).name || "";
-      const text = [a.title, a.tag, a.keywords, cat].join(" ").toLowerCase();
+      const text = [a.title, a.tag, a.keywords, a.note, cat].join(" ").toLowerCase();
       return words.every((w) => text.includes(w));
     });
   }
@@ -98,6 +98,7 @@
     c.appendChild(thumb);
     c.appendChild(el("span", "tag", a.tag || ""));
     c.appendChild(el("span", "title", a.title));
+    if (a.note) c.appendChild(el("span", "note", a.note));
     return c;
   }
 

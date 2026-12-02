@@ -94,6 +94,7 @@ main.wrap { padding-top: 40px; padding-bottom: 24px; }
 .card:hover .thumb { transform: translateY(-3px); box-shadow: 0 8px 18px rgb(0 0 0 / .16); }
 .tag { font-size: 12px; font-weight: 700; color: var(--green); }
 .title { font-size: 14px; line-height: 1.4; word-break: keep-all; }
+.note { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--muted); word-break: keep-all; }
 .slot {
   aspect-ratio: 4 / 5; border: 1.5px dashed #d9cfbd; border-radius: 10px; display: grid; place-items: center;
   font-size: 13px; color: #a39a8b; background: #fffefb; align-self: start;
