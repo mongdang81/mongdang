@@ -286,3 +286,15 @@ code { background: #fff3d0; padding: 1px 6px; border-radius: 6px; font-weight: 7
 
 /* Canva 장면 그림 */
 .card .card-img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; margin: 6px 0 8px; background: #0d1626; }
+
+/* 접속 비밀번호 화면 */
+.access-card .label { display: block; }
+.access-card .apw { width: 100%; font: inherit; font-size: 22px; font-weight: 700; text-align: center; padding: 10px 12px; border-radius: 12px; border: 3px solid var(--brass); background: #fff; }
+.access-card .btn.big { margin-top: 6px; }
+.access-card .tiny { text-align: center; }
+.pw-show { margin: 12px 0 4px; padding: 10px 14px; border-radius: 10px; background: var(--cream2); font-weight: 700; }
+.pw-show b { font-size: 22px; margin-left: 8px; letter-spacing: .04em; }
+.t-form #apwSet, .t-form #pin { width: 180px; }
+.warn-rule { color: var(--bad); }
+.leave-note { margin: 10px 0; padding: 10px 14px; border-radius: 10px; background: rgba(200,60,40,.12); color: var(--bad); font-weight: 700; text-align: center; }
+.leave-warn { text-align: center; }

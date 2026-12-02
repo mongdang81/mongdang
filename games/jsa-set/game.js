@@ -17,12 +17,34 @@
     codename: '', avatar: '', startedAt: null, endAt: null, minutes: null,
     pos: Object.assign({}, G.SPAWN), lives: S.lives, caught: 0, restUntil: null,
     cluesRead: [], findHints: {}, boxes: {}, vault: { wrong: 0, open: false, solved: false, sentence: '', at: null },
-    outcome: null, escapedAt: null, addedMinutes: 0, cfg: null,
+    outcome: null, escapedAt: null, addedMinutes: 0, cfg: null, awayAt: null, leaves: 0, warned: false, keepEndAt: null,
   });
   let game = load(GAME_KEY, emptyGame());
-  let settings = load(SET_KEY, { pin: S.teacherPin, minutes: S.minutes, robots: S.robots, speed: S.robotSpeed });
+  let settings = load(SET_KEY, { pin: S.teacherPin, minutes: S.minutes, robots: S.robots, speed: S.robotSpeed, access: S.accessPassword, leave: S.leaveReset !== false });
+  if (!settings.access) settings.access = S.accessPassword;
+  if (typeof settings.leave !== 'boolean') settings.leave = S.leaveReset !== false;
   const save = () => store(GAME_KEY, game);
   const saveSettings = () => store(SET_KEY, settings);
+
+  // ---------- 접속 비밀번호 ----------
+  // 서버 없이 돌아가는 정적 페이지라서, 교사 화면에서 정한 비밀번호는 '암호화한 값'으로 학생용 주소(k=…)에 실려 가요.
+  // 학생은 그 주소로 들어와 선생님이 알려 준 비밀번호를 넣어야 입장할 수 있어요. 비밀번호 자체는 주소에 드러나지 않아요.
+  // 교사 PIN도 같은 방식(t=…)으로 학생 기기에 전달돼서, 바꾼 PIN으로 학생 기기에서 '5분 더 주기'를 할 수 있어요.
+  const ACCESS_KEY = 'jsa-set-access-v1';
+  const normPw = (v) => String(v || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
+  function pwHash(v, salt) {
+    let h = 0x811c9dc5;
+    const str = `jsa-set:${salt}:${normPw(v)}`;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(36);
+  }
+  const access = load(ACCESS_KEY, { k: '', t: '', ok: '' });
+  const saveAccess = () => store(ACCESS_KEY, access);
+  const expectedKey = () => access.k || pwHash(S.accessPassword, 'k');
+  const accessOk = () => access.ok === expectedKey();
+  // 학생 기기: 주소로 받은 PIN 값이 있으면 그것으로, 교사 기기: 이 기기에 저장한 PIN으로 확인해요.
+  // (교사 화면에서 설정을 저장한 기기는 그 PIN만, 학생용 주소로 들어온 기기는 주소에 실린 PIN만 맞아요.)
+  const pinOk = (v) => (!settings.saved && access.t ? pwHash(v, 't') === access.t : normPw(v) === normPw(settings.pin));
 
   function boxState(id) {
     game.boxes[id] = game.boxes[id] || { found: false, opened: false, lockWrong: 0, quizzes: {}, keyAt: null };
@@ -96,6 +118,54 @@
     setTimeout(() => t.remove(), (ms || 2600) + 500);
   }
 
+  // ---------- 게임 화면 이탈 감지 ----------
+  // 탐색 중에 다른 탭·앱으로 가면(화면이 가려지면) 처음 한 번은 경고만 하고, 그다음부터는 진행이 처음으로 돌아가요.
+  // 2초 안에 바로 돌아오면 봐줘요. 같은 탭에서 새로고침한 것은 이탈로 치지 않아요. 교사 화면에서 끌 수 있어요.
+  const ALIVE_KEY = 'jsa-set-alive';
+  const LEAVE_GRACE = 2000;
+  const leaveOn = () => !game.cfg || game.cfg.leave !== false;
+  const playing = () => !!game.startedAt && !game.outcome && leaveOn();
+  let leaveWarnPending = false;
+  function resetForLeave() {
+    const keep = { codename: game.codename, avatar: game.avatar, minutes: game.minutes, cfg: game.cfg, leaves: (game.leaves || 0) + 1, warned: true, keepEndAt: game.endAt };
+    game = Object.assign(emptyGame(), keep);
+    save();
+  }
+  function onLeft() {
+    if (!game.warned) { game.warned = true; save(); leaveWarnPending = true; return false; }
+    resetForLeave();
+    return true;
+  }
+  let exploreModal = null; // 탐색 화면이 열려 있을 때 그 화면의 모달 열기·닫기 (열면 로봇도 멈춰요)
+  function showLeaveWarning() {
+    if (!leaveWarnPending || document.visibilityState !== 'visible' || !exploreModal || !$('.explore')) return;
+    leaveWarnPending = false;
+    const body = exploreModal.open(`<div class="leave-warn"><h3>⚠️ 게임 화면을 벗어났어요</h3>
+      <p>게임 중에는 다른 탭이나 앱으로 가면 안 돼요. 답은 모두 세트장 안의 쪽지와 자료 카드에 있어요.</p>
+      <p><b>한 번 더 벗어나면 처음부터 다시</b> 해야 해요. 이 경고는 한 번만 보여요.</p>
+      <div class="row center"><button class="btn" id="lwok">알겠어요</button></div></div>`);
+    $('#lwok', body).onclick = exploreModal.close;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!playing()) return;
+    if (document.visibilityState === 'hidden') { game.awayAt = Date.now(); save(); return; }
+    if (!game.awayAt) return;
+    const away = Date.now() - game.awayAt;
+    game.awayAt = null;
+    if (away < LEAVE_GRACE) { save(); return; }
+    if (onLeft()) render();
+    else showLeaveWarning();
+  });
+  // 페이지를 닫았다가 다시 연 경우(또는 휴대폰이 탭을 버렸다가 다시 연 경우)
+  (function checkReturn() {
+    let sameTab = false;
+    try { sameTab = sessionStorage.getItem(ALIVE_KEY) === '1'; sessionStorage.setItem(ALIVE_KEY, '1'); } catch (e) { /* 저장 불가 */ }
+    if (!playing() || !game.awayAt) return;
+    game.awayAt = null;
+    if (sameTab && !document.wasDiscarded) { save(); return; }
+    onLeft();
+  })();
+
   // ---------- 화면 나누기 ----------
   function route() {
     const [path, query] = location.hash.replace(/^#\/?/, '/').split('?');
@@ -104,15 +174,20 @@
   let stopLoop = null;
   function render() {
     if (stopLoop) { stopLoop(); stopLoop = null; }
+    exploreModal = null;
     if (Music.playing) Music.want(false);
     $$('.gl-pop').forEach((p) => p.remove());
     const { path, q } = route();
     if (path.startsWith('/teacher')) return teacherScreen();
-    if (!openingSeen && G.OPENING && !game.startedAt) return openingScreen();
+    if (q.has('k') && q.get('k') !== access.k) { access.k = q.get('k'); saveAccess(); }
+    if (q.has('t') && q.get('t') !== access.t) { access.t = q.get('t'); saveAccess(); }
+    if (!accessOk()) return accessScreen();
+    if (!openingSeen && G.OPENING && !game.startedAt && !game.leaves) return openingScreen();
     if (!game.codename) return joinScreen(q);
     if (!game.startedAt) return introScreen();
     if (game.outcome) return endScreen();
-    return exploreScreen();
+    exploreScreen();
+    setTimeout(showLeaveWarning, 200);
   }
   addEventListener('hashchange', render);
 
@@ -211,6 +286,36 @@
     next();
   }
 
+  // ---------- 접속 비밀번호 화면 ----------
+  function accessScreen() {
+    app.innerHTML = `
+      <div class="join" style="background-image:url(${art('entry_bg')})">
+        <form class="join-card access-card">
+          <div class="kicker">세트장 출입 확인</div>
+          <h1>${esc(S.title)}</h1>
+          <p class="muted">${esc(S.subtitle)}</p>
+          <label class="label" for="apw">접속 비밀번호</label>
+          <input id="apw" class="apw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="선생님이 알려 준 비밀번호">
+          <p class="msg" id="amsg"></p>
+          <button class="btn big">입장하기</button>
+          <p class="tiny">비밀번호는 선생님께 받으세요.</p>
+          <a class="teacher-link" href="#teacher">교사 화면</a>
+        </form>
+      </div>`;
+    const input = $('#apw');
+    setTimeout(() => input.focus(), 50);
+    let tries = 0;
+    $('.access-card').onsubmit = (e) => {
+      e.preventDefault();
+      if (!normPw(input.value)) { $('#amsg').textContent = '비밀번호를 넣어 주세요.'; return; }
+      if (pwHash(input.value, 'k') === expectedKey()) { access.ok = expectedKey(); saveAccess(); render(); return; }
+      tries++;
+      input.value = '';
+      $('#amsg').textContent = `비밀번호가 맞지 않아요. (${tries}번째)`;
+      const card = $('.access-card'); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+    };
+  }
+
   // ---------- 입장 ----------
   function newCodename() { return `견습 스태프 ${10 + Math.floor(Math.random() * 90)}호`; }
   function joinScreen(q) {
@@ -218,6 +323,7 @@
       minutes: q.has('m') ? clampNum(q.get('m'), 5, 120, settings.minutes) : settings.minutes,
       robots: q.has('r') ? clampNum(q.get('r'), 0, 3, settings.robots) : settings.robots,
       speed: q.has('s') ? clampNum(q.get('s'), 0.5, 1.6, settings.speed) : settings.speed,
+      leave: q.has('x') ? q.get('x') !== '0' : settings.leave,
     };
     let code = newCodename();
     let av = '';
@@ -277,7 +383,9 @@
             <li>어두운 <b>그림자</b> 속에 있으면 들키지 않아요. 로봇과 부딪히면 그림자 속이어도 들켜요.</li>
             <li>자물쇠 번호를 3번 틀리면 경비 로봇이 소리를 듣고 빨라져요.</li>
             <li>열쇠 4개를 모아 필름 보관실 문을 열면 탈출이에요. 제한 시간은 ${game.minutes}분이에요.</li>
+            ${leaveOn() ? '<li class="warn-rule"><b>게임 화면을 벗어나면</b>(다른 탭이나 앱으로 가서 검색하기 등) 처음 한 번은 경고, 그다음부터는 <b>처음부터 다시</b> 해야 해요. 시간은 그대로 흘러요. 답은 모두 세트장 안의 쪽지와 자료에 있어요.</li>' : ''}
           </ul>
+          ${game.leaves ? `<p class="leave-note">게임 화면을 벗어나서 처음부터 다시 시작해요. (${game.leaves}번째)</p>` : ''}
           <div class="row center"><button class="btn ghost" id="redo">다시 등록</button><button class="btn" id="next">미술 감독님의 편지 읽기</button></div>
         </div></div>`;
         $('#redo').onclick = () => { game = emptyGame(); save(); render(); };
@@ -293,7 +401,8 @@
         $('#start').onclick = () => {
           Music.want(true);
           game.startedAt = Date.now();
-          game.endAt = Date.now() + game.minutes * 60000;
+          game.endAt = game.keepEndAt || Date.now() + game.minutes * 60000;
+          game.keepEndAt = null;
           save();
           render();
         };
@@ -547,6 +656,7 @@
       updateHud();
       if (game.outcome) render();
     }
+    exploreModal = { open: openModal, close: closeModal };
 
     function openClue(c) {
       if (!game.cluesRead.includes(c.id)) { game.cluesRead.push(c.id); save(); }
@@ -748,7 +858,7 @@
       $('#check', body).onclick = () => {
         if (filled.includes(null)) { $('#msg').textContent = '빈칸을 모두 채워 주세요.'; return; }
         if (filled.every((f, i) => f === i)) { game.vault.solved = true; save(); sentenceView(); }
-        else { $('#msg').textContent = '문장이 어색해요. 상자 순서(1번 → 4번)와 열쇠 낱말을 떠올려 보세요.'; }
+        else { $('#msg').textContent = '문장이 어색해요. 다시 맞춰 보세요.'; }
       };
     }
     function sentenceView() {
@@ -1067,7 +1177,7 @@
         }));
         $('#chk', el).onclick = () => {
           const wrong = step.left.map((_, i) => i).filter((i) => pairs[i] !== step.answer[i]);
-          if (wrong.length) { draw(wrong); done(false); } else done(true);
+          if (wrong.length) { draw(); done(false); } else done(true);
         };
       };
       sel = 0;
@@ -1085,7 +1195,7 @@
         $$('[data-out]', el).forEach((b) => (b.onclick = () => { picked.splice(Number(b.dataset.out), 1); draw(); }));
         $('#chk', el).onclick = () => {
           const wrong = picked.map((v, k) => (v === k ? -1 : k)).filter((k) => k >= 0);
-          if (wrong.length) { draw(wrong); done(false); } else done(true);
+          if (wrong.length) { draw(); done(false); } else done(true);
         };
       };
       draw();
@@ -1101,7 +1211,7 @@
         $$('.bin', el).forEach((b) => (b.onclick = () => { put[b.dataset.i] = Number(b.dataset.b); draw(); }));
         $('#chk', el).onclick = () => {
           const wrong = step.items.map((it, i) => (put[i] === it.bin ? -1 : i)).filter((i) => i >= 0);
-          if (wrong.length) { draw(wrong); done(false); } else done(true);
+          if (wrong.length) { draw(); done(false); } else done(true);
         };
       };
       draw();
@@ -1152,13 +1262,13 @@
   function pinPrompt(msg, onOk, onCancel) {
     const wrap = document.createElement('div');
     wrap.className = 'modal-layer';
-    wrap.innerHTML = `<form class="modal pin"><h3>교사 확인</h3><p>${esc(msg)}</p><input type="password" inputmode="numeric" id="pin" autocomplete="off"><p class="msg" id="pmsg"></p><div class="row center"><button type="button" class="btn ghost" id="pc">취소</button><button class="btn">확인</button></div></form>`;
+    wrap.innerHTML = `<form class="modal pin"><h3>교사 확인</h3><p>${esc(msg)}</p><input type="password" id="pin" autocomplete="off"><p class="msg" id="pmsg"></p><div class="row center"><button type="button" class="btn ghost" id="pc">취소</button><button class="btn">확인</button></div></form>`;
     document.body.appendChild(wrap);
     $('#pin', wrap).focus();
     $('#pc', wrap).onclick = () => { wrap.remove(); if (onCancel) onCancel(); };
     $('form', wrap).onsubmit = (e) => {
       e.preventDefault();
-      if ($('#pin', wrap).value === String(settings.pin)) { wrap.remove(); onOk(); }
+      if (pinOk($('#pin', wrap).value)) { wrap.remove(); onOk(); }
       else $('#pmsg', wrap).textContent = 'PIN이 맞지 않아요.';
     };
   }
@@ -1168,7 +1278,7 @@
   function teacherScreen() {
     if (!teacherOk) {
       app.innerHTML = '<div class="teacher"></div>';
-      pinPrompt(`교사 화면을 열려면 PIN을 넣어 주세요. (처음 PIN은 ${S.teacherPin}이에요. 열고 나서 바꿔 주세요.)`, () => { teacherOk = true; teacherScreen(); }, () => { location.hash = '#play'; });
+      pinPrompt('교사 화면을 열려면 교사 PIN을 넣어 주세요.', () => { teacherOk = true; teacherScreen(); }, () => { location.hash = '#play'; });
       return;
     }
     const answerText = (s) => {
@@ -1178,7 +1288,7 @@
       return `정답: ${s.bins.map((bn, bi) => `[${bn}] ${s.items.filter((it) => it.bin === bi).map((it) => plain(it.text)).join(', ')}`).join(' / ')}`;
     };
     const base = location.href.split('#')[0];
-    const link = () => `${base}#/?m=${settings.minutes}&r=${settings.robots}&s=${settings.speed}`;
+    const link = () => `${base}#/?m=${settings.minutes}&r=${settings.robots}&s=${settings.speed}&x=${settings.leave ? 1 : 0}&k=${pwHash(settings.access, 'k')}&t=${pwHash(settings.pin, 't')}`;
     app.innerHTML = `<div class="teacher"><div class="t-wrap">
       <div class="row between"><h1>교사 화면 · ${esc(S.title)}</h1><a class="btn ghost small" href="#play">학생 화면으로</a></div>
       <section class="t-sec"><h2>수업 설정</h2>
@@ -1186,10 +1296,14 @@
           <label>제한 시간(분)<input type="number" id="m" min="5" max="120" value="${settings.minutes}"></label>
           <label>경비 로봇 수<select id="r">${[0, 1, 2, 3].map((n) => `<option ${n === Number(settings.robots) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
           <label>로봇 빠르기<select id="s">${[[0.7, '느림'], [1, '보통'], [1.3, '빠름']].map(([v, n]) => `<option value="${v}" ${v === Number(settings.speed) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-          <label>교사 PIN<input id="pin" value="${esc(settings.pin)}" maxlength="8"></label>
+          <label>화면 벗어나면<select id="x"><option value="1" ${settings.leave ? 'selected' : ''}>경고 1번 뒤 처음부터</option><option value="0" ${settings.leave ? '' : 'selected'}>그대로 이어서</option></select></label>
+          <label>학생 접속 비밀번호<input id="apwSet" value="${esc(settings.access)}" maxlength="20" autocomplete="off"></label>
+          <label>교사 PIN<input id="pin" value="${esc(settings.pin)}" maxlength="8" autocomplete="off"></label>
           <button class="btn" id="saveSet">저장</button><span class="muted" id="saved"></span>
         </div>
-        <p class="tiny">설정은 이 기기에 저장돼요. 학생 기기에는 아래 주소(또는 QR)로 같은 설정이 전달돼요. 학생 이름이나 학번은 어디에도 저장하지 않아요.</p>
+        <div class="pw-show">학생에게 알려 줄 접속 비밀번호 <b id="pwNow">${esc(settings.access)}</b></div>
+        <p class="tiny">설정은 이 기기에 저장돼요. 비밀번호나 PIN을 바꾸면 아래 주소와 QR도 바뀌니, <b>바꾼 뒤에는 새 주소(또는 QR)로</b> 학생들을 들여보내 주세요.
+          비밀번호 자체는 주소에 드러나지 않고, 학생은 화면에 비밀번호를 넣어야 들어올 수 있어요. 학생 이름이나 학번은 어디에도 저장하지 않아요.</p>
         <div class="linkbox"><input id="link" readonly value="${esc(link())}"><button class="btn small" id="copy">주소 복사</button></div>
         <div id="qr" class="qr"></div>
       </section>
@@ -1217,7 +1331,13 @@
       settings.minutes = clampNum($('#m').value, 5, 120, S.minutes);
       settings.robots = Number($('#r').value);
       settings.speed = Number($('#s').value);
+      settings.leave = $('#x').value === '1';
       settings.pin = $('#pin').value.trim() || S.teacherPin;
+      settings.access = $('#apwSet').value.trim() || S.accessPassword;
+      $('#apwSet').value = settings.access;
+      $('#pin').value = settings.pin;
+      $('#pwNow').textContent = settings.access;
+      settings.saved = true;
       saveSettings();
       $('#link').value = link();
       drawQr();
