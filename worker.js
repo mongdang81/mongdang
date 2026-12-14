@@ -10,6 +10,7 @@
 
 const GAMES = {
   'jsa-set': { access: 'jsa2000', pin: '7272' }, // 처음 값 (교사 화면에서 바꾸면 저장 공간 값이 우선)
+  'colorful-wedding': { access: 'wedding2014', pin: '7272' },
 };
 
 const norm = (v) => String(v || '').normalize('NFC').replace(/\s+/g, '').toLowerCase();

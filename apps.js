@@ -34,6 +34,17 @@ const APPS = [
   ------------------------------------------------------------------------------------- */
 
   {
+    title: "무지개 웨딩홀의 축사",
+    category: "subject",
+    tag: "도덕 · 영화로 만나는 다문화 사회",
+    url: "games/colorful-wedding/",
+    image: "images/colorful-wedding.jpg",
+    date: "2026-12-14",
+    keywords: "방탈출 다문화 컬러풀 웨딩즈 영화 문화 다양성 편견 차별 고정관념 문화 상대주의 공존 게임 45분 비밀번호",
+    note: "🔒 입장 비밀번호 필요 (선생님께 받기)",
+  },
+
+  {
     title: "JSA 세트장의 마지막 밤",
     category: "subject",
     tag: "도덕 · 영화로 만나는 통일",
