@@ -113,7 +113,7 @@
     if (n > 1 && a.every((v, i) => v === i)) a.push(a.shift());
     return a;
   }
-  const PHOTOS = new Set(['entry_bg', 'ending', 'scene_fiance', 'scene_fishing', 'card_salad', 'card_buffet']);
+  const PHOTOS = new Set(['entry_bg', 'ending', 'scene_dinner', 'scene_quarrel', 'scene_fathers', 'scene_fiance', 'scene_fishing', 'card_salad', 'card_buffet']);
   const art = (name) => `art/${name}.${PHOTOS.has(name) ? 'jpg' : 'svg'}`;
 
   // 낱말 풀이 말풍선

@@ -42,7 +42,7 @@ JSA 게임과 같아요. 처음 한 번은 경고, 그다음부터는 처음부�
 - 단서 소품의 쪽지에 다음 상자 위치와 자물쇠 번호의 실마리가 있어요. 모든 정답은 게임 안의 쪽지와 자료 카드에서 찾을 수 있어요.
 
 ## 그림과 저작권
-배경(`entry_bg.jpg`), 끝 장면(`ending.jpg`), 카드 그림(`scene_fiance.jpg`, `scene_fishing.jpg`, `card_salad.jpg`, `card_buffet.jpg`)은
+배경(`entry_bg.jpg`), 끝 장면(`ending.jpg`), 카드 그림(`scene_dinner.jpg`, `scene_quarrel.jpg`, `scene_fathers.jpg`, `scene_fiance.jpg`, `scene_fishing.jpg`, `card_salad.jpg`, `card_buffet.jpg`)은
 Canva AI 이미지로 새로 그린 것이고, 나머지 그림(플래너, 소문 로봇, 상자, 소품, 예식홀 문)은 `art/gen.py` 로 그렸어요.
 영화 스틸컷, 포스터, 배우 얼굴은 쓰지 않았고, 영화 내용은 수업 토의를 위해 자료 카드에 글로만 짧게 소개했어요.
 
