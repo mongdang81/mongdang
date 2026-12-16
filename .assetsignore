@@ -3,3 +3,6 @@
 wrangler.jsonc
 worker.js
 node_modules
+# 설명서(정답·처음 비밀번호·교사 PIN이 적힘)와 그림 만드는 스크립트는 사이트에 올리지 않아요
+README.md
+*.py
